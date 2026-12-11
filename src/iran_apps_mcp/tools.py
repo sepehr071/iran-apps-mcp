@@ -47,10 +47,10 @@ async def ap_search(
         Field(description="Persian or English, e.g. 'تاکسی'.", min_length=1, max_length=100),
     ],
     store: Annotated[StoreOrBoth, Field(description="'bazaar', 'myket' or 'both'.")] = "both",
-    page: Annotated[int, Field(description="1-based (Bazaar 24 per page, Myket 20).", ge=1, le=10)] = 1,
+    page: Annotated[int, Field(description="1-based page number. Result count varies by store.", ge=1, le=10)] = 1,
     limit: Annotated[int, Field(description="Max apps per store.", ge=1, le=24)] = 10,
 ) -> dict[str, Any]:
-    """Search Cafe Bazaar and/or Myket for apps and games by name; returns package names, ratings and store URLs.
+    """Search Cafe Bazaar and/or Myket for apps and games by name, with package names, store URLs and available ratings.
 
     Use first to find a package name. Bazaar cards carry rating, category, installs and price when paid; Myket cards
     only name and tagline.
@@ -170,7 +170,7 @@ async def ap_top(
     ] = "app",
     page: Annotated[
         int,
-        Field(description="1-based (Bazaar 24 per page, Myket 20, about 4 pages max).", ge=1, le=10),
+        Field(description="1-based page number. Myket lists usually stop after about 4 pages.", ge=1, le=10),
     ] = 1,
     limit: Annotated[int, Field(description="Max apps.", ge=1, le=24)] = 20,
 ) -> dict[str, Any]:

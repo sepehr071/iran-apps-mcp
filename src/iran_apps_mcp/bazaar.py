@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import http
-from .util import clip, parse_count, slim, text_of
+from .util import ascii_digits, clip, parse_count, slim, text_of
 
 SITE = "https://cafebazaar.ir"
-PAGE = 24  # rows per page of search and list replies
+PAGE = 24  # rows per page of legacy search and list replies
 
 APP_CATEGORIES = [
     "books-reference", "education", "entertainment", "finance", "food-drink", "health-fitness", "kids-apps",
@@ -24,7 +24,7 @@ def url(package: str) -> str:
 
 
 def card(info: dict[str, Any]) -> dict[str, Any]:
-    """A list/search row's `simpleAppItem.info` as a compact card."""
+    """Build a compact card from Bazaar app info."""
     pay = info.get("paymentInfo") or {}
     return slim(
         {
@@ -41,25 +41,88 @@ def card(info: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def cards(reply: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
-    """(cards, has_more) from a reply that holds `pageBody.rows`; ads are dropped."""
-    rows = (reply.get("pageBody") or {}).get("rows") or []
-    items = [r["simpleAppItem"] for r in rows if "simpleAppItem" in r]
-    return [card(i["info"]) for i in items if not i.get("isAd")], bool(reply.get("hasMore"))
+def _section_card(item: dict[str, Any], category: str | None) -> dict[str, Any] | None:
+    app = item.get("app") or {}
+    install = (app.get("action") or {}).get("install") or {}
+    package = install.get("package_name")
+    if not package or item.get("isAd"):
+        return None
+
+    tags = {}
+    for tag in app.get("tags") or []:
+        icon = tag.get("icon") or {}
+        image = icon.get("lightIcon") or icon.get("darkIcon") or ""
+        tags[image.rsplit("/", 1)[-1]] = (tag.get("text") or {}).get("text") or ""
+    try:
+        rating = float(ascii_digits(tags.get("star_neutral.png", "")))
+    except ValueError:
+        rating = 0
+    return card(
+        {
+            "packageName": package,
+            "name": (app.get("title") or {}).get("text") or install.get("name"),
+            "category": category or (app.get("subtitle") or {}).get("text"),
+            "rate": rating if 0 < rating <= 5 else None,
+            "installCountVerbose": tags.get("install_neutral.png", ""),
+            "paymentInfo": install.get("payment_info"),
+        }
+    )
+
+
+def cards(reply: dict[str, Any], category: str | None = None) -> tuple[list[dict[str, Any]], bool]:
+    """Read both page layouts, keeping legacy cards first when they overlap with sections."""
+    body = reply.get("pageBody") or {}
+    sections = body.get("sections") or []
+    items = [r["simpleAppItem"] for r in body.get("rows") or [] if "simpleAppItem" in r]
+    apps = [card(i["info"]) for i in items if not i.get("isAd")]
+    legacy_packages = {app["package"] for app in apps}
+    apps.extend(
+        app
+        for section in sections
+        for item in section.get("items") or []
+        if (app := _section_card(item, category)) is not None and app["package"] not in legacy_packages
+    )
+    return apps, bool(reply.get("hasMore") or any(s.get("next_items_cursor") for s in sections))
+
+
+async def _page_cards(
+    request: str, body: dict[str, Any], page: int, category: str | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    reply = await http.bazaar(request, {**body, "offset": 0})
+    if page == 1:
+        return cards(reply, category)
+    sections = (reply.get("pageBody") or {}).get("sections") or []
+    if not sections or (reply.get("hasMore") and not any(s.get("next_items_cursor") for s in sections)):
+        return cards(await http.bazaar(request, {**body, "offset": (page - 1) * PAGE}), category)
+
+    for _ in range(page - 1):
+        sections = [
+            {
+                "identifier": section["identifier"],
+                **await http.bazaar(
+                    "getSectionItemsRequest",
+                    {"identifier": section["identifier"], "cursor": section["next_items_cursor"]},
+                ),
+            }
+            for section in sections
+            if section.get("identifier") and section.get("next_items_cursor")
+        ]
+        if not sections:
+            return [], False
+    return cards({"pageBody": {"sections": sections}}, category)
 
 
 async def search(query: str, page: int) -> tuple[list[dict[str, Any]], bool]:
-    reply = await http.bazaar(
-        "searchBodyV2Request",
-        {"query": query, "entities": "", "language": "fa", "offset": (page - 1) * PAGE, "scope": "app"},
+    return await _page_cards(
+        "searchBodyV2Request", {"query": query, "entities": "", "language": "fa", "scope": "app"}, page
     )
-    return cards(reply)
 
 
 async def listing(path: str, page: int) -> tuple[list[dict[str, Any]], bool]:
     """A vitrin list such as `list~app~automatic~APP_BEST~tools`."""
-    reply = await http.bazaar("getPageBodyRequest", {"path": path, "offset": (page - 1) * PAGE})
-    return cards(reply)
+    prefix, _, slug = path.rpartition("~")
+    category = slug if prefix.endswith(("~APP_BEST", "~APP_NEW")) else None
+    return await _page_cards("getPageBodyRequest", {"path": path}, page, category)
 
 
 def list_path(kind: str, category: str) -> str:
