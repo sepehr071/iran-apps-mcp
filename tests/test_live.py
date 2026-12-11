@@ -15,8 +15,9 @@ async def test_ap_search(client):
     data = await call(client, "ap_search", {"query": "تاکسی", "limit": 5})
     assert len(data["bazaar"]) == 5 and len(data["myket"]) == 5
     assert all(a["package"] and a["url"].startswith("https://") for a in data["bazaar"] + data["myket"])
-    assert any(a["rating"] for a in data["bazaar"])
+    assert all(0 < a["rating"] <= 5 for a in data["bazaar"] if "rating" in a)
     page2 = await call(client, "ap_search", {"query": "تاکسی", "limit": 5, "page": 2})
+    assert len(page2["bazaar"]) == 5
     assert {a["package"] for a in page2["bazaar"]}.isdisjoint({a["package"] for a in data["bazaar"]})
 
 
@@ -48,6 +49,9 @@ async def test_ap_compare(client):
 async def test_ap_top(client):
     b = await call(client, "ap_top", {"store": "bazaar", "category": "tools", "limit": 10})
     assert len(b["apps"]) == 10 and all(a["category"] == "tools" for a in b["apps"])
+    assert any(a.get("rating") and a.get("installs") for a in b["apps"])
+    b2 = await call(client, "ap_top", {"store": "bazaar", "category": "tools", "page": 2})
+    assert b2["apps"] and {a["package"] for a in b2["apps"]}.isdisjoint({a["package"] for a in b["apps"]})
     new = await call(client, "ap_top", {"store": "bazaar", "category": "puzzle", "type": "game", "kind": "new"})
     assert new["apps"]
     m = await call(client, "ap_top", {"store": "myket", "category": "productivity"})

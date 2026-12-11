@@ -6,6 +6,7 @@ pytestmark = pytest.mark.anyio
 DETAIL = "/rest-v1/process/AppDetailsRequest"
 SEARCH = "/rest-v1/process/SearchBodyV2Request"
 LIST = "/rest-v1/process/GetPageBodyRequest"
+SECTION = "/rest-v1/process/GetSectionItemsRequest"
 
 
 async def call(client, name, args):
@@ -56,6 +57,62 @@ async def test_search_one_store_failing_is_reported(client, api):
     api[SEARCH] = fixture("bazaar_search.json")  # Myket answers 404
     data = await call(client, "ap_search", {"query": "x"})
     assert data["bazaar"] and "Not found on myket.ir" in data["myket"]["error"]
+
+
+async def test_bazaar_section_search(client, api):
+    reply = fixture("bazaar_search.json")
+    body = reply["singleReply"]["searchBodyV2Reply"]["pageBody"]
+    body["rows"] = body["rows"][:1]
+    body["sections"] = [
+        {"items": [{"banner": {}}, {"app": {"title": {"text": "No package"}}}]},
+        {
+            "items": [
+                {"app": {"action": {"install": {"package_name": "fars.zarashk"}}}},
+                {
+                    "app": {
+                        "title": {"text": "Taxido"},
+                        "subtitle": {"text": "اکشن"},
+                        "action": {"install": {"package_name": "com.glimgames.taxido"}},
+                    }
+                },
+            ]
+        },
+    ]
+    api[SEARCH] = reply
+
+    data = await call(client, "ap_search", {"query": "تاکسی", "store": "bazaar"})
+
+    assert [app["package"] for app in data["bazaar"]] == ["fars.zarashk", "com.glimgames.taxido"]
+    assert data["bazaar"][1] == {
+        "package": "com.glimgames.taxido",
+        "name": "Taxido",
+        "category": "اکشن",
+        "url": "https://cafebazaar.ir/app/com.glimgames.taxido",
+    }
+
+
+async def test_bazaar_section_search_pages_by_cursor(client, api):
+    reply = fixture("bazaar_search.json")
+    body = reply["singleReply"]["searchBodyV2Reply"]["pageBody"]
+    body["rows"] = []
+    body["sections"] = [{"identifier": "/ds/v1/search/sections/0", "next_items_cursor": "page-2"}]
+    api[SEARCH] = reply
+    api[SECTION] = {
+        "singleReply": {
+            "getSectionItemsReply": {
+                "items": [{"app": {"action": {"install": {"package_name": "com.example.second"}}}}],
+                "next_items_cursor": "",
+            }
+        }
+    }
+
+    data = await call(client, "ap_search", {"query": "تاکسی", "store": "bazaar", "page": 2})
+
+    assert [app["package"] for app in data["bazaar"]] == ["com.example.second"]
+    assert api.body(0)["searchBodyV2Request"]["offset"] == 0
+    assert api.body()["getSectionItemsRequest"] == {"identifier": "/ds/v1/search/sections/0", "cursor": "page-2"}
+    data = await call(client, "ap_search", {"query": "تاکسی", "store": "bazaar", "page": 3})
+    assert data["bazaar"] == [] and [request.url.path for request in api.calls] == [SEARCH, SECTION] * 2
 
 
 async def test_app_bazaar(client, api):
@@ -125,6 +182,49 @@ async def test_top_bazaar(client, api):
     assert api.body()["getPageBodyRequest"]["path"] == "list~app~automatic~APP_NEW~action"
     await call(client, "ap_top", {"store": "bazaar", "type": "game"})
     assert api.body()["getPageBodyRequest"]["path"] == "list~app~automatic~APP_TOP_CHARTS~home-game_trend"
+
+
+async def test_bazaar_section_top(client, api):
+    reply = fixture("bazaar_best.json")
+    body = reply["singleReply"]["getPageBodyReply"]["pageBody"]
+    body["rows"] = []
+    body["sections"] = [
+        {
+            "items": [
+                {
+                    "app": {
+                        "title": {"text": "Google Chrome"},
+                        "subtitle": {"text": "ابزارها"},
+                        "tags": [
+                            {"text": {"text": "۲۹میلیون"}, "icon": {"lightIcon": "/fa/light/install_neutral.png"}},
+                            {"text": {"text": "۴٫۴"}, "icon": {"lightIcon": "/fa/light/star_neutral.png"}},
+                        ],
+                        "action": {
+                            "install": {
+                                "package_name": "com.android.chrome",
+                                "payment_info": {"price": 20000, "priceString": "2000 Tomans"},
+                            }
+                        },
+                    }
+                }
+            ]
+        }
+    ]
+    api[LIST] = reply
+
+    data = await call(client, "ap_top", {"store": "bazaar", "category": "tools"})
+
+    assert data["apps"] == [
+        {
+            "package": "com.android.chrome",
+            "name": "Google Chrome",
+            "category": "tools",
+            "rating": 4.4,
+            "installs": 29_000_000,
+            "price": "2000 Tomans",
+            "url": "https://cafebazaar.ir/app/com.android.chrome",
+        }
+    ]
 
 
 async def test_top_myket(client, api):

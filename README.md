@@ -162,7 +162,7 @@ An app is identified by its Android package name (for example `com.whatsapp`). G
 
 | Tool | What it does |
 |---|---|
-| `ap_search` | Search Cafe Bazaar and/or Myket for apps and games by name; returns package names, ratings and store URLs |
+| `ap_search` | Search Cafe Bazaar and/or Myket by name, with package names, store URLs and available ratings |
 | `ap_app` | Get one app's metadata from one store: version, rating and rating count, installs, size, update date, developer, price, description |
 | `ap_compare` | Compare one package across Cafe Bazaar and Myket: version, rating, rating count, installs, size, update date, price |
 | `ap_top` | List the top ('best') or newest ('new') apps or games of a store, per category or store-wide |
@@ -176,7 +176,7 @@ All 6 tools are annotated `readOnlyHint: true`.
 - **Prices are in Toman**, 0 means free. Both stores quote Rial internally; the server divides by 10.
 - **`installs` is approximate.** Bazaar returns a range, Myket a text such as "32 million", so compare magnitudes, not exact numbers.
 - **Ratings are per store** (1-5) and collected separately by each. A rating is omitted when the store has none.
-- **Paging:** Bazaar returns 24 apps per page, Myket 20. Myket lists stop after about 4 pages.
+- **Paging** uses each storefront's own pages. Bazaar result counts vary, and Myket lists stop after about four pages.
 - **Categories differ** between the stores; use `ap_categories` to get valid slugs for `ap_top`. Bazaar's game category list was found by probing and may be incomplete.
 - **Names:** Bazaar names are often English, Myket's Persian. An app can be missing from one store (`ap_compare` gives null there); Google Play-only apps are in neither.
 - **Myket depends on page HTML,** so a site redesign can break it. Bazaar uses its web app's JSON API, which is undocumented and can change.
